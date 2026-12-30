@@ -117,9 +117,8 @@ jobs:
               package = re.search(r"^package: name='([^']+)'", badging, re.M)[1]
               activity = re.search(r"^launchable-activity: name='([^']+)'", badging, re.M)[1]
               permissions = command(aapt, 'dump', 'permissions', apk)
-              if app_pid(package):
-                  command('adb', 'uninstall', package)
-              elif 'package:' in command('adb', 'shell', 'pm', 'path', package):
+              installed = subprocess.run(['adb', 'shell', 'pm', 'path', package], capture_output=True, text=True)
+              if installed.returncode == 0 and 'package:' in installed.stdout:
                   command('adb', 'uninstall', package)
               command('adb', 'install', apk)
               command('adb', 'logcat', '-c')
