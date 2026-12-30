@@ -5,61 +5,10 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
-  compile:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: zulu
-          java-version: '17'
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.24.5'
-          channel: stable
-          cache: true
-
-      - name: Build the release and debug APKs
-        env:
-          GRADLE_OPTS: -Dorg.gradle.vfs.watch=false
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          config = Path('android/settings.gradle')
-          old = 'new File("/vol1/@appshare/octop-native/data/.octop/agents/alan/flutter-sdk").getAbsolutePath()'
-          contents = config.read_text()
-          assert old in contents, 'Expected original Flutter SDK path'
-          config.write_text(contents.replace(old, 'System.getenv("FLUTTER_ROOT")'))
-          PY
-          flutter pub get
-          mkdir -p "$RUNNER_TEMP/huangguo-apks"
-          for variant in release debug; do
-            if ! flutter build apk "--$variant"; then
-              echo "Checking all Gradle directories for the $variant APK"
-            fi
-            apk=$(find . -type f -name "app-$variant.apk" -print -quit)
-            if [ -n "$apk" ]; then
-              cp "$apk" "$RUNNER_TEMP/huangguo-apks/$variant.apk"
-              echo "Collected $variant APK"
-            else
-              find . -type f -name '*.apk' -print
-              echo "::warning::No $variant APK was available after Gradle ran"
-              [ "$variant" = debug ]
-            fi
-          done
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: android-test-apks
-          path: ${{ runner.temp }}/huangguo-apks/*.apk
-          retention-days: 1
-          if-no-files-found: error
-
   runtime:
-    needs: compile
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -67,13 +16,16 @@ jobs:
         with:
           name: android-test-apks
           path: ${{ runner.temp }}/huangguo-apks
-      - uses: android-actions/setup-android@v3
+          run-id: 52763841727
+          github-token: ${{ github.token }}
       - name: Start a clean Android 14 emulator
         run: |
           test -e /dev/kvm
           sudo chmod a+rw /dev/kvm
-          sdkmanager --install 'emulator' 'build-tools;35.0.0' 'system-images;android-34;google_apis;x86_64'
-          printf 'no\n' | avdmanager create avd --name huangguo-tests --package 'system-images;android-34;google_apis;x86_64'
+          sdk_bin="$ANDROID_HOME/cmdline-tools/latest/bin"
+          "$sdk_bin/sdkmanager" --licenses < <(yes) >/dev/null
+          "$sdk_bin/sdkmanager" --install 'emulator' 'build-tools;35.0.0' 'system-images;android-34;google_apis;x86_64'
+          printf 'no\n' | "$sdk_bin/avdmanager" create avd --name huangguo-tests --package 'system-images;android-34;google_apis;x86_64'
           "$ANDROID_HOME/emulator/emulator" -avd huangguo-tests -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect >"$RUNNER_TEMP/huangguo-emulator.log" 2>&1 &
           for attempt in $(seq 1 50); do
             if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then
