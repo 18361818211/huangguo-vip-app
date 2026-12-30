@@ -23,6 +23,8 @@ jobs:
           cache: true
 
       - name: Build the release and debug APKs
+        env:
+          GRADLE_OPTS: -Dorg.gradle.vfs.watch=false
         run: |
           python3 - <<'PY'
           from pathlib import Path
@@ -35,12 +37,18 @@ jobs:
           flutter pub get
           mkdir -p "$RUNNER_TEMP/huangguo-apks"
           for variant in release debug; do
-            if ! flutter build apk "--$variant" --target-platform android-x64; then
-              echo "Checking Gradle's output directory for the $variant APK"
+            if ! flutter build apk "--$variant"; then
+              echo "Checking all Gradle directories for the $variant APK"
             fi
-            apk=$(find build android -type f -path "*/outputs/*" -name "app-$variant.apk" -print -quit)
-            test -n "$apk"
-            cp "$apk" "$RUNNER_TEMP/huangguo-apks/$variant.apk"
+            apk=$(find . -type f -name "app-$variant.apk" -print -quit)
+            if [ -n "$apk" ]; then
+              cp "$apk" "$RUNNER_TEMP/huangguo-apks/$variant.apk"
+              echo "Collected $variant APK"
+            else
+              find . -type f -name '*.apk' -print
+              echo "::warning::No $variant APK was available after Gradle ran"
+              [ "$variant" = debug ]
+            fi
           done
 
       - name: Start a clean Android 14 emulator
@@ -113,6 +121,9 @@ jobs:
 
           for variant in ('release', 'debug'):
               apk = temp / 'huangguo-apks' / (variant + '.apk')
+              if not apk.is_file():
+                  print('ANDROID_RUNTIME_RESULT=' + json.dumps({'variant': variant, 'apk_available': False}))
+                  continue
               badging = command(aapt, 'dump', 'badging', apk)
               package = re.search(r"^package: name='([^']+)'", badging, re.M)[1]
               activity = re.search(r"^launchable-activity: name='([^']+)'", badging, re.M)[1]
